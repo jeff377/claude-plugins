@@ -5,7 +5,8 @@ The baseline is `repo-baseline.json` in the organization's `.github` repository 
 --baseline). See SKILL.md for its format.
 
   org_baseline.py audit --org ORG [REPO ...]          List every difference; exit 1 when there is any.
-  org_baseline.py apply --org ORG REPO                 Show what apply would change in REPO's settings and protection.
+  org_baseline.py apply --org ORG REPO                 Show what apply would change in REPO's settings, protection and
+                                                       merge queue.
   org_baseline.py apply --org ORG REPO --confirm       Change them. Files (CODEOWNERS, CONTRIBUTING.md) are reported only:
                                                        they change through a commit, not through the API.
 
@@ -27,6 +28,41 @@ def gh(*args, body=None, allow_404=False):
             return None
         sys.exit(f"gh api {' '.join(args)} failed: {result.stderr.strip() or result.stdout.strip()}")
     return json.loads(result.stdout) if result.stdout.strip() else {}
+
+
+MERGE_QUEUE_RULESET = "Baseline merge queue"
+
+
+def protection_for(baseline, repo):
+    """The shared protection values, with the repository's own overrides on top."""
+    return {**baseline["protection"], **baseline["repos"][repo].get("protection", {})}
+
+
+def merge_queue_ruleset(org, repo):
+    """The ruleset that holds the baseline's merge queue, or None. The rulesets list leaves out the rules, so the
+    matching one is read again."""
+    for ruleset in gh(f"repos/{org}/{repo}/rulesets?per_page=100") or []:
+        if ruleset.get("name") == MERGE_QUEUE_RULESET:
+            return gh(f"repos/{org}/{repo}/rulesets/{ruleset['id']}")
+    return None
+
+
+def merge_queue_parameters(ruleset):
+    rule = next((r for r in ruleset.get("rules", []) if r.get("type") == "merge_queue"), None)
+    return None if rule is None else rule.get("parameters", {})
+
+
+def merge_queue_body(parameters):
+    # The queue applies to the default branch, and nobody bypasses it: `enforce_admins` keeps the maintainer on pull
+    # requests, and the queue is how a pull request merges.
+    return {
+        "name": MERGE_QUEUE_RULESET,
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "bypass_actors": [],
+        "rules": [{"type": "merge_queue", "parameters": parameters}],
+    }
 
 
 def file_text(org, repo, path):
@@ -53,7 +89,7 @@ def audit_repo(org, repo, baseline):
             diffs.append(("api", f"setting {key} is {meta.get(key)}, baseline {want}"))
 
     protection = gh(f"repos/{org}/{repo}/branches/{meta['default_branch']}/protection", allow_404=True)
-    want_p = baseline["protection"]
+    want_p = protection_for(baseline, repo)
     want_checks = sorted(baseline["repos"][repo].get("required_checks", []))
     if protection is None:
         diffs.append(("api", f"{meta['default_branch']} is not protected"))
@@ -73,6 +109,20 @@ def audit_repo(org, repo, baseline):
                 diffs.append(("api", f"protection {key} is {actual.get(key)}, baseline {want}"))
         if sorted(status.get("contexts", [])) != want_checks:
             diffs.append(("api", f"required checks are {sorted(status.get('contexts', []))}, baseline {want_checks}"))
+
+    want_queue = baseline["repos"][repo].get("merge_queue")
+    ruleset = merge_queue_ruleset(org, repo)
+    actual_queue = None if ruleset is None else merge_queue_parameters(ruleset)
+    if want_queue is None and ruleset is not None:
+        diffs.append(("api", f"ruleset '{MERGE_QUEUE_RULESET}' exists, but the baseline has no merge queue for {repo}"))
+    elif want_queue is not None and actual_queue is None:
+        diffs.append(("api", "no merge queue; the baseline has one"))
+    elif want_queue is not None:
+        for key, want in want_queue.items():
+            if actual_queue.get(key) != want:
+                diffs.append(("api", f"merge queue {key} is {actual_queue.get(key)}, baseline {want}"))
+        if ruleset.get("enforcement") != "active":
+            diffs.append(("api", f"ruleset '{MERGE_QUEUE_RULESET}' is {ruleset.get('enforcement')}, not active"))
 
     owners = next((t for t in (file_text(org, repo, p) for p in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")) if t), None)
     if owners is None or baseline["codeowners"] not in owners.splitlines():
@@ -95,7 +145,7 @@ def audit_repo(org, repo, baseline):
 def apply_repo(org, repo, baseline, confirm):
     meta = gh(f"repos/{org}/{repo}")
     branch = meta["default_branch"]
-    want_p = baseline["protection"]
+    want_p = protection_for(baseline, repo)
     body = {
         "required_status_checks": {"strict": want_p["strict"], "contexts": baseline["repos"][repo].get("required_checks", [])},
         "enforce_admins": want_p["enforce_admins"],
@@ -110,11 +160,26 @@ def apply_repo(org, repo, baseline, confirm):
     }
     print(f"PATCH repos/{org}/{repo} {json.dumps(baseline['settings'])}")
     print(f"PUT repos/{org}/{repo}/branches/{branch}/protection {json.dumps(body)}")
+
+    want_queue = baseline["repos"][repo].get("merge_queue")
+    ruleset = merge_queue_ruleset(org, repo)
+    queue_call = None
+    if want_queue is not None:
+        queue_body = merge_queue_body(want_queue)
+        queue_call = (("-X", "PUT", f"repos/{org}/{repo}/rulesets/{ruleset['id']}") if ruleset
+                      else ("-X", "POST", f"repos/{org}/{repo}/rulesets"), queue_body)
+        print(f"{queue_call[0][1]} {queue_call[0][2]} {json.dumps(queue_body)}")
+    elif ruleset is not None:
+        queue_call = (("-X", "DELETE", f"repos/{org}/{repo}/rulesets/{ruleset['id']}"), None)
+        print(f"DELETE {queue_call[0][2]} (the baseline has no merge queue for {repo})")
+
     if not confirm:
         print("Nothing changed. Run again with --confirm to apply.")
         return
     gh("-X", "PATCH", f"repos/{org}/{repo}", body=baseline["settings"])
     gh("-X", "PUT", f"repos/{org}/{repo}/branches/{branch}/protection", body=body)
+    if queue_call is not None:
+        gh(*queue_call[0], body=queue_call[1])
     print("Applied. Files are not changed here; run audit for what is left.")
 
 
