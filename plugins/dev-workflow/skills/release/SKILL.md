@@ -59,8 +59,8 @@ git diff <last_tag>..HEAD -- "**/PublicAPI.Shipped.txt" | grep "^-" | grep -v "^
 
 ### 1. CHANGELOG
 
-走 **`/dev-workflow:changelog-draft`**。它會偵測該 repo 既有的結構（單語/多語、
-單層/兩層明細）並沿用，產出草稿供 review。
+走 **`/dev-workflow:changelog-draft`**。結構一律兩層（參考 polhem repo）：主 CHANGELOG
+每版只列摘要大綱，每個版本一份明細檔；語言與明細目錄沿用該 repo 的慣例。產出草稿供 review。
 
 重大行為改動連結對應 **ADR**；若無對應 ADR 而屬重大決策，**先補 ADR 再發版** ——
 決策理由不該只存在於 plan（plan 是階段性文件，公開文件不得引用）。

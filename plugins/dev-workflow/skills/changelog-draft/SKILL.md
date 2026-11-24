@@ -1,6 +1,6 @@
 ---
 name: changelog-draft
-description: 整理 CHANGELOG（自上一版 tag 至 HEAD），依 Conventional Commits 分類、建議版號、產出草稿供使用者 review。先偵測該 repo 既有的 CHANGELOG 慣例（單語/雙語、單層/兩層明細）再沿用，不強加格式。當使用者提到「整理 CHANGELOG」、「準備發版」、「draft changelog」、「發 vX.Y.Z」、「下一版要發了」、「整理 release notes」之類情境時使用。**只產草稿，不 commit、不改版號檔、不打 tag。**
+description: 整理 CHANGELOG（自上一版 tag 至 HEAD），依 Conventional Commits 分類、建議版號、產出草稿供使用者 review。結構一律兩層（參考 polhem repo）：主 CHANGELOG 每版只列摘要大綱，每個版本一份明細檔；語言、明細目錄與 ADR 慣例先從該 repo 偵測再沿用。當使用者提到「整理 CHANGELOG」、「準備發版」、「draft changelog」、「發 vX.Y.Z」、「下一版要發了」、「整理 release notes」之類情境時使用。**只產草稿，不 commit、不改版號檔、不打 tag。**
 ---
 
 # CHANGELOG 整理
@@ -11,7 +11,11 @@ description: 整理 CHANGELOG（自上一版 tag 至 HEAD），依 Conventional 
 
 ## 設計前提
 
-- **沿用該 repo 既有慣例，不強加格式** —— 語言、結構、起始版本一律先偵測（Step 0）
+- **結構一律兩層，以 polhem repo 為範本** —— 主 `CHANGELOG.md` 每版只列**摘要大綱**（幾行 bullet ＋
+  一行連到明細），**每個版本一份明細檔**承載完整描述、受影響對象與遷移步驟。
+  範本：`polhem-dev/polhem` 的 `CHANGELOG.md` 與 `docs/en/changelogs/<版號>.md`（本機
+  `~/Desktop/repos/polhem-dev/polhem`），格式不明時以它最近一版為準
+- **其餘沿用該 repo 既有慣例** —— 語言、明細目錄位置、起始版本、ADR 連結一律先偵測（Step 0）
 - **不自動 commit / push**、**不改版號檔**、**不打 git tag** —— 那些屬發版流程，
   等使用者 review 完才動手
 - 文件分工：CHANGELOG 是**版本差**紀錄；設計決策史屬 ADR；現行行為屬該 repo 的
@@ -25,7 +29,7 @@ description: 整理 CHANGELOG（自上一版 tag 至 HEAD），依 Conventional 
 | 要判定 | 怎麼看 |
 |--------|--------|
 | **語言** | 有無 `CHANGELOG.<lang>.md` 之類的並存檔？有就是多語，**每份都要改** |
-| **結構** | 條目是「每條一行 WHAT」還是「多句含 WHY」？有無 per-version 明細目錄？**位置以主檔連過去的路徑為準**，不要假設：常見 `docs/changelogs/<版號>.md`，多語 repo 也可能每種語言各一份（如 `docs/<lang>/changelogs/<版號>.md`，主檔各自連到自己語言的明細） |
+| **明細目錄** | 已有 per-version 明細時，**位置以主檔連過去的路徑為準**。還沒有時依語言決定：多語 repo 用 `docs/<lang>/changelogs/<版號>.md`（主檔各自連到自己語言的明細），單語 repo 用 `docs/changelogs/<版號>.md`；repo 已有 `docs/<lang>/` 結構就跟著它 |
 | **起始版本** | 最舊的條目是哪一版？**不回補更早的歷史**，除非使用者明說要 |
 | **ADR 連結慣例** | 既有條目有沒有連向 ADR？ADR 目錄在哪（常見 `docs/adr/`，也有 repo 放在 `maintainers/adr/` 之類的維護者目錄）？**沒有該目錄就跳過 Step 4** |
 
@@ -36,8 +40,15 @@ grep -ohE '\]\([^)]*changelogs/[^)]*\)' CHANGELOG*.md | sort -u | head   # 主�
 find . -type d \( -name changelogs -o -name adr \) -not -path '*/node_modules/*' -not -path './.git/*'
 ```
 
-**偵測不到（全新 repo、或第一次寫 CHANGELOG）才問使用者**，用 `AskUserQuestion` 逐項附選項：
-單語還是多語？單層（只有 `CHANGELOG.md`）還是兩層（主檔精簡 + per-version 明細）？
+**偵測不到（全新 repo、或第一次寫 CHANGELOG）才問使用者**，用 `AskUserQuestion` 附選項：單語還是多語？
+結構不問 —— 一律兩層。
+
+**既有 repo 還是單層（只有主檔、條目寫完整內容）時，從這一版起改兩層**：
+
+- 這一版照兩層寫：主檔摘要 ＋ 明細檔
+- 舊版條目**原樣保留**，不回補明細檔、不改寫（除非使用者明說）
+- 主檔開頭的說明改成「自 X.Y.Z 起，每個版本連到 `<明細目錄>` 下的發佈說明」
+- 在交付報告中說明這次改了結構
 
 ## Step 1：定位範圍與 sanity check
 
@@ -102,67 +113,61 @@ ls <ADR 目錄>/ | grep -i <關鍵字>        # Step 0 判定的目錄
 
 ## Step 5：產草稿並寫入檔案
 
-**依 Step 0 判定的結構產出。** 以下兩種都常見：
+**一律產出兩份：主檔的摘要大綱，與這一版的明細檔**（多語 repo 每種語言各兩份）。
 
-### 單層（只有主 CHANGELOG）
+### 主檔：摘要大綱
 
-```markdown
-## [X.Y.Z]
-
-### 新增
-- `<套件/模組>`：<一行 WHAT，含關鍵 API 名>。
-
-### 變更
-- `<套件/模組>`：<差異>。重大設計決策連結 ADR。
-
-### 修正
-- `<套件/模組>`：<bug fix>。
-
-### 升級指引（僅 breaking 才需要）
-（可操作的 diff）
-```
-
-### 兩層（主檔精簡 + per-version 明細）
-
-主檔每條 **一行 WHAT**，WHY 進明細檔：
+每版只有一行連結與幾條 bullet，**沒有** `### 新增` / `### 變更` 之類的分節：
 
 ```markdown
-## [X.Y.Z]
+## [X.Y.Z] - YYYY-MM-DD
 
-> 主題引言（1–3 句）＝這版的重點摘要。承載「為什麼這版重要」與整體脈絡，
-> 是讀者掃讀時唯一需要看的敘事。版本性質特殊時（如嚴格 SemVer 屬 major、
-> 政策下以 minor 發佈）也在此一句帶過。
+Details and migration steps: [<明細目錄>/X.Y.Z.md](<明細目錄>/X.Y.Z.md)
 
-📄 詳細變更與設計脈絡：[<明細目錄>/X.Y.Z.md](<明細目錄>/X.Y.Z.md)
-
-### 新增
-- `<套件/模組>`：<一行 WHAT>。
+- **Breaking:** <一行：什麼變了>。
+- <一行：重點新功能，以使用者看得懂的名稱寫>。
+- <一行：重要修正>。
 ```
 
-明細檔＝**主檔精簡前的完整版**：每條保留多句 WHY / 設計權衡 / 受影響範圍，
-結構與主檔逐節對齊，讓讀者能在一行條目與展開版之間對照。
-**以該 repo 最近一版的明細檔為範本**，不要自創格式。
+- 破壞性變更排最前面，加 `**Breaking:**`（中文版 `**破壞性：**`）前綴；沒有破壞性變更時連結文字只寫
+  `Details:`（中文 `詳細內容：`）
+- 每條 bullet **一行**，只寫 WHAT；一版通常 4–10 條，把同類功能併成一條（「兩個檢視器支援 A、B、C…」）
+- 不寫 WHY、設計權衡、遷移步驟、API 清單 —— 全部進明細檔
+- 主檔開頭的說明段落要寫明這個兩層分工（「每個版本只列幾項重點，每個版本都連到 `<明細目錄>` 下的發佈說明」）
 
-**精簡原則（兩層結構的主檔，最容易失守）**：
+### 明細檔：完整發佈說明
 
-- 每條 bullet **一行**，只寫 WHAT + 受影響模組。多句 WHY 一律進明細檔
-- 砍掉「這讓我們能夠…」「以符合…的預期」這類解釋性尾句
-- 主檔升級指引留可操作的 `diff`，散文說明進明細檔
+一版一個檔，結構依序：
+
+1. 標題 `# <產品名> X.Y.Z — Release Notes`（中文 `— 發佈說明`），下一行是另一語言版本的連結
+2. 一句「This file holds the details behind the `[X.Y.Z]` entry in CHANGELOG.md」，連回主檔
+3. **主題段落**（一段）：這版的重點與整體脈絡
+4. **「What each kind of application has to act on」清單**：依應用類型（所有應用、伺服器、某前端、使用某選項的應用…）
+   列出要處理的項目，各自連到下文的小節錨點。沒有需要處理的項目也明說（「No public member is removed or changed」）
+5. `## New features and changes`：每項功能一個 `###`，寫行為、新 API、預設值、限制，以及下游（主題變數、相依）的影響
+6. `## Breaking changes`：每項一個 `###`，寫**改了什麼、影響誰、怎麼遷移**（可操作的 code block）。
+   pre-stable 版本只有行為變更、沒有 API 破壞時，改名為 `## Changes in behaviour` 並用同樣格式
+7. `## Fixes`：一條一個修正，可連 PR
+
+**以範本 repo 最近一版的明細檔為準**，不要自創格式。條目引用 PR／issue 時用完整 URL，
+引用 ADR 時用相對路徑（明細檔在 `docs/<lang>/changelogs/` 下，記得多三層 `../`）。
 
 **多語規則**：
 
-- 各語言版**條目數必須一致**、逐條對齊翻譯
-- 主檔與明細檔的連結各自指向同語言版本
-- 升級指引的 code block 各語言完全相同，只翻譯說明文字
+- 各語言版**條目數必須一致**、逐條對齊翻譯；明細檔的小節也逐節對齊
+- 主檔與明細檔的連結各自指向同語言版本；錨點依該語言的標題產生
+- 遷移步驟的 code block 各語言完全相同，只翻譯說明文字
+- 該 repo 有翻譯過期檢查（例如 polhem 的 `check-docs-i18n.sh` 要求譯文開頭的
+  `<!-- source: … blob: … -->`）時照它的規定；沒有就不加這類標頭
 
-**寫入位置**：主檔**插在最新版條目之前**（最新版在最上面），不刪除既有內容。
+**寫入位置**：主檔**插在最新版條目之前**（最新版在最上面），不刪除既有內容；明細檔是新檔。寫完跑該 repo 的連結檢查（如有）。
 
 ## Step 6：交付 review
 
 完成後給一份簡短報告：
 
 1. **建議版號** + 理由（Step 3 規則 + pre-stable 考量）
-2. **條目數量摘要**（X 新增、Y 變更、Z 修正；多語則確認各語言一致）
+2. **條目數量摘要**（主檔 N 條、明細檔各節的項目數；多語則確認各語言一致）；這次若從單層改為兩層，明說
 3. **被 omit 的 commits 清單** —— 讓使用者判斷有無誤判
 4. **建議補 ADR 的項目**（若有）
 5. **下一步**：review 完依該 repo 的發版流程走（更新版號檔、commit、push tag）
@@ -176,4 +181,4 @@ ls <ADR 目錄>/ | grep -i <關鍵字>        # Step 0 判定的目錄
 - ❌ **不回補既有起始版本以前的歷史** —— 除非使用者明說
 - ❌ **不為 omit 的 commit 編造 user-facing 描述** —— 誠實標 omit，由使用者決定
 - ❌ **不自動建立新 ADR** —— 只標註建議
-- ❌ **不把別的 repo 的格式套過來** —— 一律以 Step 0 偵測到的既有慣例為準
+- ❌ **不把別的 repo 的格式套過來** —— 結構以 polhem 的兩層格式為準；語言、目錄與 ADR 慣例以 Step 0 偵測到的為準
