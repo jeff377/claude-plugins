@@ -88,11 +88,19 @@ for f in $FILES; do printf "%7d  %s\n" $(wc -c < "$f") "$f"; done | sort -rn
 設定檔會引用檔案路徑、型別名、指令。程式碼改名時它們不會跟著改。
 
 ```bash
+# 在 repo 根目錄（主工作樹）執行。記憶檔的 slug 由主工作樹路徑而來，worktree 的 slug 不同。
+MEM=~/.claude/projects/$(pwd | sed 's#[^A-Za-z0-9]#-#g')/memory
+[ -d "$MEM" ] || echo "ℹ 沒有 $MEM —— 這個 repo 沒有記憶，或 slug 規則變了（ls ~/.claude/projects 對一下）"
+# 路徑前綴 = 常見目錄 + 這個 repo 實際的頂層目錄（maintainers/ 這類 repo 自訂的目錄靠後者補上）
+export PFX=$( { printf '%s\n' src tests docs tools apps samples lib packages maintainers scripts .claude .github
+                git ls-tree -d --name-only HEAD 2>/dev/null; } | sort -u | sed 's/\./\\./g' | paste -sd'|' -)
 FENCE=$(printf '%c%c%c' 96 96 96)
-for f in .claude/CLAUDE.md .claude/rules/*.md .claude/**/README.md ~/.claude/CLAUDE.md ~/.claude/rules/*.md; do
+setopt null_glob 2>/dev/null || { shopt -s nullglob; shopt -s globstar 2>/dev/null; }   # zsh 預設遇到零命中的 glob 會中止整個迴圈
+for f in .claude/CLAUDE.md .claude/rules/*.md .claude/**/README.md ~/.claude/CLAUDE.md ~/.claude/rules/*.md "$MEM"/*.md; do
   [ -e "$f" ] || continue
+  case "$f" in .claude/worktrees/*) continue ;; esac            # 其他 worktree 的檔案副本，路徑對不上 cwd
   awk -v F="$FENCE" 'index($0,F)==1{s=!s; next} !s' "$f" \
-  | perl -nE 'while(/(?<![\w\/.-])((?:src|tests|docs|tools|apps|samples|lib|packages|\.claude|\.github)\/[\w.\/-]*?\.(?:csproj|slnx|props|targets|axaml|razor|json|yml|yaml|md|cs|ts|js|py|xml|sh))(?![\w])/g){say $1}' \
+  | perl -nE 'BEGIN{$p=$ENV{PFX}} while(/(?<![\w\/.-])((?:$p)\/[\w.\/-]*?\.(?:csproj|slnx|props|targets|axaml|razor|json|yml|yaml|md|cs|ts|js|py|xml|sh))(?![\w])/g){say $1}' \
   | sort -u | while read -r p; do [ -e "$p" ] || echo "  ${f/#$HOME/~} → $p"; done
 done
 ```
@@ -103,12 +111,39 @@ done
 - perl 的 `(?![\w])` 後瞻 —— 否則 `Bee.Definition.csproj` 會被切成 `Bee.Definition.cs` 而誤報。
 - 只抓含 `/` 的路徑 —— 裸檔名（`code-style.md`）可能指向另一層的檔案，判不準。
 
+前綴清單**只放寬了「哪些目錄名算路徑開頭」，三個濾網都沒動**。不要為了通用改成
+「任何 `xxx/` 開頭都算」—— 散文裡的 `讀/寫`、`user/project`、`Mac/Windows` 會全部變成候選。
+改從 `git ls-tree` 補 repo 實際的頂層目錄：只有真的存在的目錄名才會被當成路徑開頭。
+
+> **實例（polhem，2026-12-01）**：前綴清單沒有 `maintainers`，而 polhem 的維護者文件
+> （ADR、踩雷誌）全在 `maintainers/`，那批引用整個沒被掃到，是手動補上前綴才驗到的。
+> 寫死的清單只涵蓋寫下它那天見過的 repo 結構。
+
+**範圍要含記憶檔**（`MEMORY.md` 與個別記憶檔）。記憶檔裡的路徑是**相對於對應 repo 根目錄**，
+所以要在那個 repo 的根目錄跑；在別處跑會整批誤報。`MEMORY.md` 每個 session 都常駐，
+指向已搬走目錄的索引會讓 agent 去讀不存在的檔，或更糟 —— 讀到搬家前留下的舊副本。
+
+> **實例（polhem，2026-12-01）**：`MEMORY.md` 還指向已搬到 `maintainers/` 的
+> `docs/repo-ops/gotchas/` 與 `docs/adr/`。記憶檔不在當時的掃描範圍，是讀內容時才發現的。
+
+記憶索引本身的連結（`[標題](file.md)`，裸檔名，上面那道不抓）另外驗：
+
+```bash
+grep -oE '\]\([^)]+\.md\)' "$MEM/MEMORY.md" 2>/dev/null | sed -E 's/^\]\(//; s/\)$//' \
+| while read -r m; do [ -e "$MEM/$m" ] || echo "  MEMORY.md → $m（記憶檔不存在）"; done
+```
+
 **範圍要含 `.claude/` 下的所有 `README.md`。** 它們不常駐，但**是 agent 會讀的權威索引**
 （`skills/README.md` 就是 skill 清單），一樣會誤導。實測漏過兩筆：一個已改名的 skill
 呼叫前綴、一個過期的清點數，都是做別的事時才順手發現的。
 
 **剩下的仍需逐筆判讀**：markdown 引言區（`>`）或 `<!-- ❌ 禁止 -->` 註解內的示意路徑
 是合法誤報。實務上噪音很低（個位數），逐筆看得完。
+全域規則（`~/.claude/`）泛指「某 repo 的 `.claude/CLAUDE.md`」的句子，在沒有該檔的 repo 跑時也會命中，同屬合法誤報。
+
+兩道護欄同樣是實測補上的（2026-12-01）：zsh 遇到零命中的 glob（沒有 `.claude/rules/` 的 repo）
+會**中止整個迴圈**、只印一行 `no matches found`，看起來像掃完了；`.claude/**/README.md`
+會鑽進 `.claude/worktrees/`，把每個 worktree 的同一份 README 各報一次。
 
 再檢 `@import` 是否都解得到：
 
@@ -175,6 +210,47 @@ rm -f "$CORPUS"
 | **漏報** | 成員名在別處也是常見字（`Serializer`、`Id`、`Save`），另一個型別有同名成員就掩護過去 | 這道檢查只保證「報出來的值得查」，不保證抓全 |
 
 > 實測（bee-library，2026-09-05）：40 個候選 → 2 筆命中（1 真 1 誤報），約 11 秒。
+
+#### 工具名：規則叫 agent 呼叫的工具還在不在
+
+規則常寫「用 `get_status` 確認」「呼叫 `start_session`」。**工具會隨 app / MCP server 改版
+改名或消失，而規則不會跟著動。** agent 照著叫一個不存在的工具，結果不是報錯就是
+自己找替代品 —— 兩種都不是規則要的行為。
+
+> **實例（2026-12-01）**：全域規則叫 agent 呼叫 `subscribe_pr_activity` 與 `get_check_runs`，
+> 兩者當時都已不存在（PR 監看已改由 app 的 `ccd_pr` 工具處理）。路徑與符號掃描都驗不到，
+> 是讀規則內容時才發現的。
+
+可用的工具清單**只有當前 session 自己知道**（系統提示裡的工具定義 + deferred 工具的名稱清單），
+磁碟上沒有權威來源可以 grep。所以分兩步：agent 先把自己看得到的工具名逐行寫進一個檔
+（**含 deferred 的，只列名字也算**），再跑比對：
+
+```bash
+TOOLS=<scratchpad>/tools.txt        # agent 從自己的系統提示抄出：每行一個完整工具名
+[ -s "$TOOLS" ] || { echo "⚠ 工具清單是空的 —— 這次比對不算數"; exit 1; }
+FENCE=$(printf '%c%c%c' 96 96 96)
+setopt null_glob 2>/dev/null || shopt -s nullglob
+for f in .claude/CLAUDE.md .claude/rules/*.md ~/.claude/CLAUDE.md ~/.claude/rules/*.md "$MEM"/*.md; do
+  [ -e "$f" ] || continue
+  awk -v F="$FENCE" 'index($0,F)==1{s=!s; next} !s' "$f" \
+  | grep -oE '`[a-z][a-z0-9]*(_{1,2}[a-z0-9]+)+`' | tr -d '`' | sort -u \
+  | while read -r t; do
+      # 規則可能寫全名（mcp__srv__tool）、短名（tool）或 server 名（srv），任一段對上就算在
+      grep -qE "(^|__)${t}(__|$)" "$TOOLS" || echo "  ${f/#$HOME/~} → \`$t\`"
+    done
+done
+```
+
+候選是「反引號包住的 snake_case」，所以**必然混進非工具的識別字**：資料表名（`st_user`）、
+設定鍵（`statement_timeout`）、CI 事件（`workflow_dispatch`）、原生符號（`mono_jit_init`）。
+看上下文就分得出來，逐筆判讀；實測一份全域 + 專案規則約二十個候選，看得完。
+
+判讀時知道的兩個邊界：
+
+- **工具清單因 host 而異。** 桌面 app、CLI、網頁版給的工具不同（`ccd_*` 只在桌面 app 有）。
+  找不到的工具先問「是這個 host 沒有，還是真的被移除了」—— 前者規則該寫明適用 host，後者才是失效。
+- **PascalCase 的工具名不在這道檢查裡**（`SendMessage`、`ToolSearch`）—— 它們與型別名長得一樣，
+  放進來就是滿屏誤報。這類只能靠讀內容時留意。
 
 ### 步驟 2 — 過期的量化斷言（機械偵測 + 實際重跑）
 
@@ -388,7 +464,7 @@ for root in sys.argv[1:]:
         rows.append((len(desc), d, root))
 
 for chars, d, root in sorted(rows, reverse=True):
-    print('%5d 字  %-40s %s' % (chars, d, root))
+    print('%5d 字 %s %-40s %s' % (chars, '⚠' if chars > 500 else ' ', d, root))
 EOF
 ```
 
@@ -399,6 +475,19 @@ EOF
 - **frontmatter 完整**：`name` 存在且等於目錄名；`description` 存在。
 - **description 是常駐成本** —— 它每個 session 都載入。過長的描述要壓縮，但**不要為了短而砍掉觸發詞**：
   description 的工作是讓 skill 在對的時候被叫用，觸發詞漏了等於 skill 等於不存在。
+  **建議約 500 字元以內**（上面的腳本會標 ⚠）：保留觸發詞與「不負責 X（見 other-skill）」的劃界句，
+  「這支 skill 涵蓋哪些內容、有哪些踩雷」搬進本文 —— 那些是叫用後才需要的。
+  過長不只是成本，還可能讓描述根本不出現（見下一項）。
+  > 實測（polhem，2026-12-01）：八支過長的描述依此壓到 330–560 字元，觸發詞全數保留。
+- **描述有沒有真的出現在 session 的 skill 清單裡。** 上一項只驗 frontmatter 有寫，驗不到
+  **載入後描述被拿掉**。做法：用上面的腳本列出所有 skill 名（使用者層、專案層；已安裝 plugin
+  的 skill 把 `~/.claude/plugins/cache/<mp>/<plugin>/<生效版本>/skills` 加進腳本參數），逐一對照**當前 session 系統提示裡的 skill 清單**，找出只有名字、沒有描述的那些。
+  只有名字的 skill 不會被自動觸發，只有使用者明確點名時才叫得到 —— 等於它的 description 白寫了。
+  必須在**以目標 repo 為工作目錄啟動的 session** 裡對照，專案層 skill 只出現在那裡。
+  > **觀察（polhem，2026-12-01）**：五支專案 skill（描述 800–1,100 字元）在清單裡只有名字；
+  > 同一份清單裡 `anthropic-skills:docx` / `pptx` / `xlsx` 等也沒有描述。推測是清單總長度有上限、
+  > 超過時部分描述被拿掉，**但機制未驗證** —— 哪些被拿掉、依什麼順序，都還不知道。
+  > 所以這項不能靠「描述夠短就安全」推論，**每次健檢都要實際對照清單**。
 - **觸發重疊**：兩個 skill 的觸發情境若大幅重疊，agent 會挑錯。合併，或在各自 description
   末尾明確劃界（「**不負責 X（見 other-skill）**」）。
   **必須把使用者層與專案層合併成一份清單再比對** —— agent 看到的就是合併後的單一清單。
@@ -610,7 +699,9 @@ EOF
 **委派給 `anthropic-skills:consolidate-memory`**，不要在這裡重造一套。它已經處理合併重複、
 修正過期、修剪索引。
 
-本 skill 只負責一件它不管的事：**判斷記憶檔裡有沒有東西該搬進 repo**。
+記憶檔的**路徑引用**已在步驟 1 一併掃過 —— 那道要在對應 repo 的根目錄跑，不要假設
+`consolidate-memory` 會替你驗 repo 裡的檔案還在不在。
+除此之外，本 skill 只負責一件它不管的事：**判斷記憶檔裡有沒有東西該搬進 repo**。
 記憶是私有、未入版控、換機器就沒了；凡屬「團隊該共享、該隨程式碼演進、該被 review」的
 知識，正確的家是 `rules/` 或按需文件，不是記憶。
 
@@ -665,6 +756,16 @@ EOF
 7. **搬完要驗「指路的目標真的承接了」。** 把內容搬走並在原處改成一行指路之後，
    `grep` 目標檔確認那段真的在裡面。**空指路比留著原文更糟** —— 它看起來已經處理好了。
    實測踩過一次：把一段命令配方指向某按需文件，而那份文件當時並沒有那段。
+8. **同一個檔混有別人未 commit 的改動、只想 commit 自己那段時，不能用 `git commit -- <檔>`。**
+   帶路徑的 commit 收的是**該檔工作樹的整份內容**，不是 index 裡暫存的那段 ——
+   先 `git add -p` 只暫存自己的 hunk 再帶路徑 commit，別人的改動照樣一起進去。正確做法：
+   1. `git apply --cached <只含自己 hunk 的 patch>`（或 `git add -p`）暫存自己那段
+   2. `git diff --cached` 核對 index 裡只有自己的改動
+   3. **不帶路徑** `git commit`
+   4. `git show HEAD` 看實際 commit 進去的內容
+
+   > 實測踩過（`~/.claude`，2026-12-01）：健檢修正與另一個 session 未 commit 的改動在同一個規則檔，
+   > 帶路徑 commit 把兩邊一起收進去，`git show HEAD` 才發現，在推送前修正。
 
 ---
 
@@ -688,6 +789,9 @@ EOF
 | 只在同一層內比對 skill 觸發重疊 | agent 看到的是使用者層 + 專案層合併後的單一清單 |
 | 只查觸發面、不問工作是否已結束 | description 完美、引用全有效的 skill，照樣可能是為一次性任務寫的 |
 | 把踩雷誌型的 skill 直接刪掉 | 雷還在，下次會重踩 —— 該降級到該 repo 的踩雷誌，不是移除 |
+| 只驗 frontmatter 有 description 就算數 | 描述可能在載入後被拿掉，只剩名字 —— 要對照 session 實際的 skill 清單 |
+| 路徑前綴寫死成某個 repo 的目錄結構 | 別的 repo 的自訂目錄（`maintainers/`）整批漏掃，而且看起來是全綠 |
+| `git add -p` 之後 `git commit -- <檔>` | 帶路徑 commit 收的是工作樹整份，別人未 commit 的改動會一起進去 |
 
 ---
 
