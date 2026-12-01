@@ -484,10 +484,24 @@ EOF
   的 skill 把 `~/.claude/plugins/cache/<mp>/<plugin>/<生效版本>/skills` 加進腳本參數），逐一對照**當前 session 系統提示裡的 skill 清單**，找出只有名字、沒有描述的那些。
   只有名字的 skill 不會被自動觸發，只有使用者明確點名時才叫得到 —— 等於它的 description 白寫了。
   必須在**以目標 repo 為工作目錄啟動的 session** 裡對照，專案層 skill 只出現在那裡。
+  - **session 在 `.claude/worktrees/` 底下時，清單裡的專案層 skill 來自主 checkout，不是 worktree 自己那份。**
+    所以驗證 skill 的改動之前，先確認**主 checkout** 已經包含那次改動（`git -C <主 checkout> log --oneline -1`）；
+    PR 分支上的改動、或主 checkout 還沒 pull 的 main，清單都看不到。
+    主 checkout 有變動時，執行中的 session 清單會中途換新，不一定要開新 session。
+  - **哪幾支的描述被拿掉，每個 session 不一樣。** 檔案沒改，換一個 session 缺的就可能是另一批。
+    一次對照只代表「這個 session 缺哪幾支」，不是那支 skill 固定的狀態：
+    修完要在主 checkout 更新後的 session 裡再對照一次，看缺的有沒有減少，
+    不要拿一次「有描述」當作已經修好的證據。
   > **觀察（polhem，2026-12-01）**：五支專案 skill（描述 800–1,100 字元）在清單裡只有名字；
   > 同一份清單裡 `anthropic-skills:docx` / `pptx` / `xlsx` 等也沒有描述。推測是清單總長度有上限、
   > 超過時部分描述被拿掉，**但機制未驗證** —— 哪些被拿掉、依什麼順序，都還不知道。
   > 所以這項不能靠「描述夠短就安全」推論，**每次健檢都要實際對照清單**。
+  >
+  > **後續（2026-12-02）**：八支描述縮到 330–560 字元並合併之後，第一次驗證的新 session 開在 worktree，
+  > 清單仍是舊描述。worktree 的檔案已經是新版，清單卻和主 checkout（還停在合併前）的舊檔一字不差，
+  > 這次量測因此無效。主 checkout 快轉後重測，十支專案 skill 都有描述；
+  > 缺描述的從 17 支降到 12 支，剩下的都是 plugin 與內建 skill。
+  > 被拿掉的是整段描述，139 字元的短描述也會被拿掉，挑中哪幾支仍看不出規律。
 - **觸發重疊**：兩個 skill 的觸發情境若大幅重疊，agent 會挑錯。合併，或在各自 description
   末尾明確劃界（「**不負責 X（見 other-skill）**」）。
   **必須把使用者層與專案層合併成一份清單再比對** —— agent 看到的就是合併後的單一清單。
@@ -682,6 +696,8 @@ EOF
 
 `ListAgents` 會列出這台機器上其他的 Claude session。**挑一個啟動時間晚於更新的，
 用 `SendMessage` 直接問它看得到哪些 skill** —— 它啟動時載入的東西就是答案。
+**專案層 skill 例外**：清單來自主 checkout（見步驟 5「描述有沒有真的出現在 session 的 skill 清單裡」），
+所以要看的是主 checkout 有沒有那次改動，不是對方的啟動時間。
 比起 `start_session`（多開一個 session）或 `claude -p`（另一個行程，且可能因 OAuth 過期而起不來），
 這是最輕的一條，且不需要任何人動手。
 
@@ -790,6 +806,8 @@ EOF
 | 只查觸發面、不問工作是否已結束 | description 完美、引用全有效的 skill，照樣可能是為一次性任務寫的 |
 | 把踩雷誌型的 skill 直接刪掉 | 雷還在，下次會重踩 —— 該降級到該 repo 的踩雷誌，不是移除 |
 | 只驗 frontmatter 有 description 就算數 | 描述可能在載入後被拿掉，只剩名字 —— 要對照 session 實際的 skill 清單 |
+| 在 worktree 的 session 驗證專案 skill 的改動，沒先確認主 checkout 已更新 | 清單讀的是主 checkout 那份，看到的是舊版，這次量測不算數 |
+| 對照一次清單「有描述」就判定修好 | 被拿掉的是哪幾支每個 session 不同，一次結果只代表那個 session |
 | 路徑前綴寫死成某個 repo 的目錄結構 | 別的 repo 的自訂目錄（`maintainers/`）整批漏掃，而且看起來是全綠 |
 | `git add -p` 之後 `git commit -- <檔>` | 帶路徑 commit 收的是工作樹整份，別人未 commit 的改動會一起進去 |
 
